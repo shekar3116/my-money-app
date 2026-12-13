@@ -10,6 +10,8 @@ struct EditView: View {
     @State private var priceText = ""
     @State private var cycle: BillingCycle = .monthly
     @State private var card = ""
+    @State private var category: SubCategory = .entertainment
+    @State private var nextPayment = Date()
 
     private var price: Double? {
         Double(priceText.replacingOccurrences(of: ",", with: "."))
@@ -26,6 +28,12 @@ struct EditView: View {
                 Picker("Billed", selection: $cycle) {
                     ForEach(BillingCycle.allCases) { Text($0.label).tag($0) }
                 }
+                Picker("Category", selection: $category) {
+                    ForEach(SubCategory.allCases) { c in
+                        Label(c.name, systemImage: c.icon).tag(c)
+                    }
+                }
+                DatePicker("Next payment", selection: $nextPayment, displayedComponents: .date)
                 Section {
                     TextField("Card or account", text: $card)
                 } footer: {
@@ -48,6 +56,8 @@ struct EditView: View {
                 priceText = String(s.price)
                 cycle = s.cycle
                 card = s.card
+                category = s.category
+                nextPayment = s.nextPayment
             }
         }
         .sheetSize()
@@ -62,8 +72,11 @@ struct EditView: View {
             store.items[i].price = price
             store.items[i].cycle = cycle
             store.items[i].card = cleanCard
+            store.items[i].category = category
+            store.items[i].nextPayment = nextPayment
         } else {
-            store.items.append(Subscription(name: cleanName, price: price, cycle: cycle, card: cleanCard))
+            store.items.append(Subscription(name: cleanName, price: price, cycle: cycle,
+                                            card: cleanCard, category: category, nextPayment: nextPayment))
         }
         dismiss()
     }
