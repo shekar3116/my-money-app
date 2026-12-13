@@ -5,8 +5,8 @@ struct ContentView: View {
         TabView {
             OverviewView()
                 .tabItem { Label("Overview", systemImage: "chart.pie.fill") }
-            SubscriptionsView()
-                .tabItem { Label("Subscriptions", systemImage: "list.bullet.rectangle.fill") }
+            ExpensesView()
+                .tabItem { Label("Expenses", systemImage: "list.bullet.rectangle.fill") }
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape.fill") }
         }
@@ -88,25 +88,35 @@ struct DonutChart: View {
 
 struct OverviewView: View {
     @EnvironmentObject var store: SubscriptionStore
+    @AppStorage("overviewPeriod") private var periodRaw = Period.monthly.rawValue
     @State private var showingAdd = false
+
+    private var period: Period { Period(rawValue: periodRaw) ?? .monthly }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    HStack(spacing: 12) {
-                        NavigationLink { BreakdownView(period: .monthly) } label: {
-                            TotalCard(title: "Monthly", subtitle: "per month", amount: store.monthlyTotal,
-                                      colors: [.indigo, .purple], icon: "calendar")
-                        }
-                        NavigationLink { BreakdownView(period: .yearly) } label: {
-                            TotalCard(title: "Yearly", subtitle: "per year", amount: store.yearlyTotal,
-                                      colors: [.teal, .green], icon: "calendar.badge.clock")
-                        }
+                    Picker("Show amounts", selection: $periodRaw) {
+                        ForEach(Period.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+
+                    NavigationLink { BreakdownView(initial: period, kind: nil) } label: {
+                        TotalHero(period: period)
                     }
                     .buttonStyle(.plain)
 
-                    CategoryCard()
+                    HStack(spacing: 12) {
+                        ForEach(ExpenseKind.allCases) { kind in
+                            NavigationLink { BreakdownView(initial: period, kind: kind) } label: {
+                                KindCard(kind: kind, period: period)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    CategoryCard(period: period)
                     UpcomingCard()
                 }
                 .padding()
@@ -115,69 +125,103 @@ struct OverviewView: View {
             .navigationTitle("My Money")
             .toolbar {
                 Button { showingAdd = true } label: { Image(systemName: "plus.circle.fill") }
-                    .accessibilityLabel("Add subscription")
+                    .accessibilityLabel("Add expense")
             }
             .sheet(isPresented: $showingAdd) { EditView(subscription: nil) }
         }
     }
 }
 
-struct TotalCard: View {
-    let title: String
-    let subtitle: String
-    let amount: Double
-    let colors: [Color]
-    let icon: String
+/// The big total for the selected period.
+struct TotalHero: View {
+    @EnvironmentObject var store: SubscriptionStore
+    let period: Period
+    private var main: Double { period == .monthly ? store.monthly(nil) : store.yearly(nil) }
+    private var other: String {
+        period == .monthly ? "\(money(store.yearly(nil))) every year" : "\(money(store.monthly(nil))) every month"
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Image(systemName: icon)
-                Text(title).fontWeight(.semibold)
+                Label(period == .monthly ? "Every month" : "Every year", systemImage: "calendar").fontWeight(.semibold)
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption)
             }
-            Text(money(amount))
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+            Text(money(main))
+                .font(.system(size: 44, weight: .bold, design: .rounded))
                 .minimumScaleFactor(0.6).lineLimit(1)
-            Text(subtitle).font(.caption).opacity(0.85)
+            Text(other).font(.headline).opacity(0.9)
+        }
+        .foregroundStyle(.white)
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 24))
+    }
+}
+
+/// Essential or Lifestyle summary for the selected period.
+struct KindCard: View {
+    @EnvironmentObject var store: SubscriptionStore
+    let kind: ExpenseKind
+    let period: Period
+    private var main: Double { period == .monthly ? store.monthly(kind) : store.yearly(kind) }
+    private var other: String {
+        period == .monthly ? "\(money(store.yearly(kind))) per year" : "\(money(store.monthly(kind))) per month"
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: kind.icon)
+                Text(kind.name).fontWeight(.semibold)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption)
+            }
+            Text(money(main))
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .minimumScaleFactor(0.6).lineLimit(1)
+            Text(period == .monthly ? "per month" : "per year").font(.caption).opacity(0.85)
+            Text(other).font(.caption).opacity(0.85)
         }
         .foregroundStyle(.white)
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
+        .background(LinearGradient(colors: kind.colors, startPoint: .topLeading, endPoint: .bottomTrailing),
                     in: RoundedRectangle(cornerRadius: 20))
     }
 }
 
 struct CategoryCard: View {
     @EnvironmentObject var store: SubscriptionStore
+    let period: Period
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Where your money goes").font(.headline)
             if store.items.isEmpty {
-                Text("Add a subscription to see your spending chart.").foregroundStyle(.secondary)
+                Text("Add an expense to see your spending chart.").foregroundStyle(.secondary)
             } else {
                 HStack(spacing: 16) {
                     ZStack {
-                        DonutChart(slices: store.byCategory.map { ($0.category.color, $0.monthly) })
+                        DonutChart(slices: store.byCategory(nil).map { ($0.category.color, $0.monthly) })
                         VStack {
-                            Text(money(store.monthlyTotal)).font(.headline).minimumScaleFactor(0.6).lineLimit(1)
-                            Text("per month").font(.caption2).foregroundStyle(.secondary)
+                            Text(money(period == .monthly ? store.monthly(nil) : store.yearly(nil))).font(.headline).minimumScaleFactor(0.6).lineLimit(1)
+                            Text(period == .monthly ? "per month" : "per year").font(.caption2).foregroundStyle(.secondary)
                         }
                         .padding(28)
                     }
                     .frame(width: 140, height: 140)
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(store.byCategory) { c in
+                        ForEach(store.byCategory(nil)) { c in
                             HStack {
                                 Circle().fill(c.category.color).frame(width: 10, height: 10)
                                 Text(c.category.name).font(.subheadline)
                                 Spacer()
-                                Text(money(c.monthly)).font(.subheadline).fontWeight(.semibold)
+                                Text(money(c.monthly * period.scale)).font(.subheadline).fontWeight(.semibold)
                             }
                         }
                     }
                 }
+                Text(period == .monthly ? "Amounts shown per month" : "Amounts shown per year").font(.caption).foregroundStyle(.secondary)
             }
         }
         .cardStyle()
@@ -212,6 +256,11 @@ struct UpcomingCard: View {
                     }
                     Spacer()
                     Text(money(s.price)).fontWeight(.semibold)
+                    if let url = s.payLink {
+                        Link("Pay", destination: url)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
                 }
             }
         }
@@ -219,36 +268,64 @@ struct UpcomingCard: View {
     }
 }
 
-// MARK: - Monthly / yearly breakdown page
+// MARK: - Yearly / monthly breakdown page
 
-enum Period { case monthly, yearly }
+enum Period: String, CaseIterable, Identifiable {
+    case monthly, yearly
+    var id: String { rawValue }
+    var label: String { self == .yearly ? "Yearly" : "Monthly" }
+    var scale: Double { self == .yearly ? 12 : 1 }
+}
 
 struct BreakdownView: View {
     @EnvironmentObject var store: SubscriptionStore
-    let period: Period
+    @State private var period: Period
+    let kind: ExpenseKind?
+
+    init(initial: Period, kind: ExpenseKind?) {
+        _period = State(initialValue: initial)
+        self.kind = kind
+    }
 
     private var isMonthly: Bool { period == .monthly }
-    private var total: Double { isMonthly ? store.monthlyTotal : store.yearlyTotal }
-    private func amount(_ s: Subscription) -> Double { isMonthly ? s.monthlyCost : s.yearlyCost }
+    private var total: Double { isMonthly ? store.monthly(kind) : store.yearly(kind) }
     private var scale: Double { isMonthly ? 1 : 12 }
+    private func amount(_ s: Subscription) -> Double { isMonthly ? s.monthlyCost : s.yearlyCost }
+    private var headerColors: [Color] { (kind?.colors ?? [.indigo, .purple]).map { $0.opacity(0.28) } }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                Picker("Period", selection: $period) {
+                    ForEach(Period.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+
                 VStack(spacing: 4) {
                     Text(money(total)).font(.system(size: 44, weight: .bold, design: .rounded))
                     Text(isMonthly ? "you pay every month" : "you pay every year").foregroundStyle(.secondary)
+                    Text(isMonthly ? "\(money(store.yearly(kind))) per year" : "\(money(store.monthly(kind))) per month")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 20)
-                .background(LinearGradient(colors: isMonthly ? [.indigo.opacity(0.25), .purple.opacity(0.25)]
-                                                             : [.teal.opacity(0.25), .green.opacity(0.25)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                .background(LinearGradient(colors: headerColors, startPoint: .topLeading, endPoint: .bottomTrailing),
                             in: RoundedRectangle(cornerRadius: 20))
+
+                if kind == nil {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Essential and lifestyle").font(.headline)
+                        ForEach(ExpenseKind.allCases) { k in
+                            BarRow(color: k.color, title: k.name,
+                                   value: isMonthly ? store.monthly(k) : store.yearly(k), total: total)
+                        }
+                    }
+                    .cardStyle()
+                }
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("By category").font(.headline)
-                    ForEach(store.byCategory) { c in
+                    ForEach(store.byCategory(kind)) { c in
                         BarRow(color: c.category.color, title: c.category.name, value: c.monthly * scale, total: total)
                     }
                 }
@@ -256,15 +333,15 @@ struct BreakdownView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("By card").font(.headline)
-                    ForEach(store.byCard) { c in
+                    ForEach(store.byCard(kind)) { c in
                         BarRow(color: .indigo, title: c.name, value: c.total * scale, total: total)
                     }
                 }
                 .cardStyle()
 
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(isMonthly ? "What you pay each month" : "What you pay each year").font(.headline)
-                    ForEach(store.items.sorted { amount($0) > amount($1) }) { s in
+                    Text(isMonthly ? "Each expense per month" : "Each expense per year").font(.headline)
+                    ForEach(store.scoped(kind).sorted { amount($0) > amount($1) }) { s in
                         HStack(spacing: 12) {
                             IconBadge(category: s.category)
                             VStack(alignment: .leading, spacing: 2) {
@@ -282,14 +359,16 @@ struct BreakdownView: View {
             .padding()
         }
         .background(Backdrop())
-        .navigationTitle(isMonthly ? "Monthly expenses" : "Yearly expenses")
+        .navigationTitle(kind == nil ? "All expenses" : "\(kind!.name) expenses")
     }
 }
 
-// MARK: - Subscriptions list
+// MARK: - Expenses list
 
-struct SubscriptionsView: View {
+struct ExpensesView: View {
     @EnvironmentObject var store: SubscriptionStore
+    @AppStorage("overviewPeriod") private var periodRaw = Period.monthly.rawValue
+    private var period: Period { Period(rawValue: periodRaw) ?? .monthly }
     @State private var showingAdd = false
     @State private var editing: Subscription?
 
@@ -300,42 +379,81 @@ struct SubscriptionsView: View {
         return parts.joined(separator: "  ·  ")
     }
 
+    private func delete(_ s: Subscription) {
+        store.items.removeAll { $0.id == s.id }
+    }
+
+    @ViewBuilder
+    private func section(_ kind: ExpenseKind) -> some View {
+        let rows = store.byRenewal.filter { $0.kind == kind }
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { s in
+                    HStack(spacing: 8) {
+                        Button { editing = s } label: { row(s) }
+                            .buttonStyle(.plain)
+                        if let url = s.payLink {
+                            Link(destination: url) { Text("Pay").fontWeight(.semibold) }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                        }
+                    }
+                        .contextMenu {
+                            Button("Edit") { editing = s }
+                            if let url = s.payLink {
+                                Link("Open payment link", destination: url)
+                            }
+                            Button("Delete", role: .destructive) { delete(s) }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button("Delete", role: .destructive) { delete(s) }
+                        }
+                }
+            } header: {
+                HStack {
+                    Label(kind.name, systemImage: kind.icon)
+                    Spacer()
+                    Text(period == .monthly ? "\(money(store.monthly(kind))) per month" : "\(money(store.yearly(kind))) per year")
+                }
+            }
+        }
+    }
+
+    private func row(_ s: Subscription) -> some View {
+        HStack(spacing: 12) {
+            IconBadge(category: s.category)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.name).fontWeight(.medium)
+                Text(detail(s)).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(money(period == .monthly ? s.monthlyCost : s.yearlyCost)).fontWeight(.semibold)
+                Text(period == .monthly ? "per month" : "per year").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
     var body: some View {
         NavigationStack {
             List {
+                Picker("Show amounts", selection: $periodRaw) {
+                    ForEach(Period.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
                 if store.items.isEmpty {
-                    Text("Nothing here yet. Tap + to add your first subscription.")
+                    Text("Nothing here yet. Tap + to add your first expense.")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(store.byRenewal) { s in
-                    Button { editing = s } label: {
-                        HStack(spacing: 12) {
-                            IconBadge(category: s.category)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.name).fontWeight(.medium)
-                                Text(detail(s)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(money(s.monthlyCost)).fontWeight(.semibold)
-                                Text("per month").font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .onDelete { offsets in
-                    let ids = offsets.map { store.byRenewal[$0].id }
-                    store.items.removeAll { ids.contains($0.id) }
-                }
+                ForEach(ExpenseKind.allCases) { section($0) }
             }
             .scrollContentBackground(.hidden)
             .background(Backdrop())
-            .navigationTitle("Subscriptions")
+            .navigationTitle("Expenses")
             .toolbar {
                 Button { showingAdd = true } label: { Image(systemName: "plus.circle.fill") }
-                    .accessibilityLabel("Add subscription")
+                    .accessibilityLabel("Add expense")
             }
             .sheet(isPresented: $showingAdd) { EditView(subscription: nil) }
             .sheet(item: $editing) { EditView(subscription: $0) }

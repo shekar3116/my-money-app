@@ -15,7 +15,7 @@ enum Reminder {
         center.removePendingNotificationRequests(withIdentifiers: [id])
 
         let content = UNMutableNotificationContent()
-        content.title = "Review your subscriptions"
+        content.title = "Review your expenses"
         content.body = "It's the 1st. Check your list and cancel what you don't use."
         content.sound = .default
 

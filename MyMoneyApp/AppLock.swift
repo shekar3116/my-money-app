@@ -14,7 +14,7 @@ final class AppLock: ObservableObject {
             return
         }
         context.evaluatePolicy(.deviceOwnerAuthentication,
-                               localizedReason: "Unlock your subscriptions") { success, _ in
+                               localizedReason: "Unlock your expenses") { success, _ in
             DispatchQueue.main.async { self.isUnlocked = success }
         }
     }

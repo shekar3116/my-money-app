@@ -20,7 +20,7 @@ extension View {
 
     func sheetSize() -> some View {
         #if os(macOS)
-        self.frame(minWidth: 340, minHeight: 300)
+        self.frame(minWidth: 480, minHeight: 640)
         #else
         self
         #endif

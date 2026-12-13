@@ -6,32 +6,89 @@ enum BillingCycle: String, Codable, CaseIterable, Identifiable {
     var label: String { self == .monthly ? "Every month" : "Every year" }
 }
 
-enum SubCategory: String, Codable, CaseIterable, Identifiable {
-    case entertainment, music, shopping, cloud, fitness, news, utilities, other
+/// The two groups of expenses: things you must pay, and things you choose.
+enum ExpenseKind: String, CaseIterable, Identifiable {
+    case essential, lifestyle
     var id: String { rawValue }
-    var name: String { rawValue.capitalized }
-    var icon: String {
+    var name: String { self == .essential ? "Essential" : "Lifestyle" }
+    var blurb: String {
+        self == .essential ? "Rent, loans, bills and things you must pay"
+                           : "Subscriptions, shopping and things you choose"
+    }
+    var icon: String { self == .essential ? "house.fill" : "sparkles" }
+    var colors: [Color] { self == .essential ? [.blue, .cyan] : [.pink, .orange] }
+    var color: Color { self == .essential ? .blue : .pink }
+}
+
+enum SubCategory: String, Codable, CaseIterable, Identifiable {
+    // Essential
+    case housing, loan, utilities, insurance, groceries, transport, health, education, essentialOther
+    // Lifestyle
+    case entertainment, music, shopping, cloud, fitness, news, other
+
+    var id: String { rawValue }
+
+    var name: String {
         switch self {
-        case .entertainment: "tv.fill"
-        case .music: "music.note"
-        case .shopping: "bag.fill"
-        case .cloud: "icloud.fill"
-        case .fitness: "figure.run"
-        case .news: "newspaper.fill"
-        case .utilities: "bolt.fill"
-        case .other: "square.grid.2x2.fill"
+        case .housing: return "Rent / housing"
+        case .loan: return "Loan / EMI"
+        case .essentialOther: return "Other essential"
+        default: return rawValue.capitalized
         }
     }
+
+    var kind: ExpenseKind {
+        switch self {
+        case .housing, .loan, .utilities, .insurance, .groceries, .transport, .health, .education, .essentialOther:
+            return .essential
+        default:
+            return .lifestyle
+        }
+    }
+
+    static func categories(for kind: ExpenseKind) -> [SubCategory] {
+        allCases.filter { $0.kind == kind }
+    }
+
+    var icon: String {
+        switch self {
+        case .housing: return "house.fill"
+        case .loan: return "banknote.fill"
+        case .utilities: return "bolt.fill"
+        case .insurance: return "shield.fill"
+        case .groceries: return "cart.fill"
+        case .transport: return "car.fill"
+        case .health: return "cross.case.fill"
+        case .education: return "book.fill"
+        case .essentialOther: return "ellipsis.circle.fill"
+        case .entertainment: return "tv.fill"
+        case .music: return "music.note"
+        case .shopping: return "bag.fill"
+        case .cloud: return "icloud.fill"
+        case .fitness: return "figure.run"
+        case .news: return "newspaper.fill"
+        case .other: return "square.grid.2x2.fill"
+        }
+    }
+
     var color: Color {
         switch self {
-        case .entertainment: .pink
-        case .music: .purple
-        case .shopping: .orange
-        case .cloud: .blue
-        case .fitness: .green
-        case .news: .teal
-        case .utilities: .yellow
-        case .other: .gray
+        case .housing: return .blue
+        case .loan: return .red
+        case .utilities: return .yellow
+        case .insurance: return .indigo
+        case .groceries: return .green
+        case .transport: return .brown
+        case .health: return .mint
+        case .education: return .teal
+        case .essentialOther: return .gray
+        case .entertainment: return .pink
+        case .music: return .purple
+        case .shopping: return .orange
+        case .cloud: return .cyan
+        case .fitness: return .green
+        case .news: return .teal
+        case .other: return .gray
         }
     }
 }
@@ -44,14 +101,17 @@ struct Subscription: Identifiable, Codable {
     var card: String = ""
     var category: SubCategory = .other
     var nextPayment: Date = Date()
+    var payURL: String = ""
 
     init(id: UUID = UUID(), name: String, price: Double, cycle: BillingCycle = .monthly,
-         card: String = "", category: SubCategory = .other, nextPayment: Date = Date()) {
+         card: String = "", category: SubCategory = .other, nextPayment: Date = Date(),
+         payURL: String = "") {
         self.id = id; self.name = name; self.price = price; self.cycle = cycle
         self.card = card; self.category = category; self.nextPayment = nextPayment
+        self.payURL = payURL
     }
 
-    // Older saved data has no category or date, so fall back to defaults instead of failing.
+    // Older saved data may lack some fields, so fall back to defaults instead of failing.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -61,8 +121,23 @@ struct Subscription: Identifiable, Codable {
         card = try c.decodeIfPresent(String.self, forKey: .card) ?? ""
         category = try c.decodeIfPresent(SubCategory.self, forKey: .category) ?? .other
         nextPayment = try c.decodeIfPresent(Date.self, forKey: .nextPayment) ?? Date()
+        payURL = try c.decodeIfPresent(String.self, forKey: .payURL) ?? ""
     }
 
+    /// Turns what the user typed into a web link. Adds https:// if it is missing. Returns nil if it isn't a web address.
+    static func makeLink(_ text: String) -> URL? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        let full = t.contains("://") ? t : "https://" + t
+        guard let url = URL(string: full), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, host.contains(".") else { return nil }
+        return url
+    }
+
+    var payLink: URL? { Subscription.makeLink(payURL) }
+
+    var kind: ExpenseKind { category.kind }
     var monthlyCost: Double { cycle == .yearly ? price / 12 : price }
     var yearlyCost: Double { cycle == .yearly ? price : price * 12 }
 
@@ -109,19 +184,48 @@ final class SubscriptionStore: ObservableObject {
 
     init() { load() }
 
-    var monthlyTotal: Double { items.reduce(0) { $0 + $1.monthlyCost } }
-    var yearlyTotal: Double { items.reduce(0) { $0 + $1.yearlyCost } }
+    /// Pass nil for everything, or a kind to look at just essential or lifestyle expenses.
+    func scoped(_ kind: ExpenseKind?) -> [Subscription] {
+        guard let kind else { return items }
+        return items.filter { $0.kind == kind }
+    }
 
-    var byCard: [CardTotal] {
-        Dictionary(grouping: items) { $0.card.isEmpty ? "No card listed" : $0.card }
+    func monthly(_ kind: ExpenseKind?) -> Double { scoped(kind).reduce(0) { $0 + $1.monthlyCost } }
+    func yearly(_ kind: ExpenseKind?) -> Double { scoped(kind).reduce(0) { $0 + $1.yearlyCost } }
+
+    func byCard(_ kind: ExpenseKind?) -> [CardTotal] {
+        Dictionary(grouping: scoped(kind)) { $0.card.isEmpty ? "No card listed" : $0.card }
             .map { CardTotal(name: $0.key, total: $0.value.reduce(0) { $0 + $1.monthlyCost }) }
             .sorted { $0.total > $1.total }
     }
 
-    var byCategory: [CategoryTotal] {
-        Dictionary(grouping: items) { $0.category }
+    func byCategory(_ kind: ExpenseKind?) -> [CategoryTotal] {
+        Dictionary(grouping: scoped(kind)) { $0.category }
             .map { CategoryTotal(category: $0.key, monthly: $0.value.reduce(0) { $0 + $1.monthlyCost }) }
             .sorted { $0.monthly > $1.monthly }
+    }
+
+    /// Cards and accounts used before, most used first. Matching ignores upper and lower case.
+    var savedCards: [String] {
+        var found: [String: (name: String, count: Int)] = [:]
+        for item in items {
+            let t = item.card.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty { continue }
+            let key = t.lowercased()
+            found[key] = (found[key]?.name ?? t, (found[key]?.count ?? 0) + 1)
+        }
+        return found.values
+            .sorted { a, b in
+                a.count != b.count ? a.count > b.count
+                                   : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+            .map { $0.name }
+    }
+
+    /// If the typed card matches a saved one, reuse the saved spelling so the same card is never split in two.
+    func canonicalCard(_ text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        return savedCards.first { $0.caseInsensitiveCompare(t) == .orderedSame } ?? t
     }
 
     var byRenewal: [Subscription] { items.sorted { $0.upcoming < $1.upcoming } }
