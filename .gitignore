@@ -22,3 +22,4 @@ xcuserdata/
 *.mobileprovision
 *.provisionprofile
 .env
+*.xcodeproj
