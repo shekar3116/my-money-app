@@ -184,23 +184,28 @@ final class SubscriptionStore: ObservableObject {
 
     init() { load() }
 
-    /// Pass nil for everything, or a kind to look at just essential or lifestyle expenses.
-    func scoped(_ kind: ExpenseKind?) -> [Subscription] {
-        guard let kind else { return items }
-        return items.filter { $0.kind == kind }
+    /// Pass nil for everything, a kind for essential or lifestyle only, and optionally one category (for example loans).
+    func scoped(_ kind: ExpenseKind?, category: SubCategory? = nil) -> [Subscription] {
+        items.filter { item in
+            (kind == nil || item.kind == kind) && (category == nil || item.category == category)
+        }
     }
 
-    func monthly(_ kind: ExpenseKind?) -> Double { scoped(kind).reduce(0) { $0 + $1.monthlyCost } }
-    func yearly(_ kind: ExpenseKind?) -> Double { scoped(kind).reduce(0) { $0 + $1.yearlyCost } }
+    func monthly(_ kind: ExpenseKind?, category: SubCategory? = nil) -> Double {
+        scoped(kind, category: category).reduce(0) { $0 + $1.monthlyCost }
+    }
+    func yearly(_ kind: ExpenseKind?, category: SubCategory? = nil) -> Double {
+        scoped(kind, category: category).reduce(0) { $0 + $1.yearlyCost }
+    }
 
-    func byCard(_ kind: ExpenseKind?) -> [CardTotal] {
-        Dictionary(grouping: scoped(kind)) { $0.card.isEmpty ? "No card listed" : $0.card }
+    func byCard(_ kind: ExpenseKind?, category: SubCategory? = nil) -> [CardTotal] {
+        Dictionary(grouping: scoped(kind, category: category)) { $0.card.isEmpty ? "No card listed" : $0.card }
             .map { CardTotal(name: $0.key, total: $0.value.reduce(0) { $0 + $1.monthlyCost }) }
             .sorted { $0.total > $1.total }
     }
 
-    func byCategory(_ kind: ExpenseKind?) -> [CategoryTotal] {
-        Dictionary(grouping: scoped(kind)) { $0.category }
+    func byCategory(_ kind: ExpenseKind?, category: SubCategory? = nil) -> [CategoryTotal] {
+        Dictionary(grouping: scoped(kind, category: category)) { $0.category }
             .map { CategoryTotal(category: $0.key, monthly: $0.value.reduce(0) { $0 + $1.monthlyCost }) }
             .sorted { $0.monthly > $1.monthly }
     }

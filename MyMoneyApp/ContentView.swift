@@ -116,6 +116,11 @@ struct OverviewView: View {
                         }
                     }
 
+                    NavigationLink { BreakdownView(initial: period, kind: nil, category: .loan) } label: {
+                        LoanCard(period: period)
+                    }
+                    .buttonStyle(.plain)
+
                     CategoryCard(period: period)
                     UpcomingCard()
                 }
@@ -187,6 +192,47 @@ struct KindCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LinearGradient(colors: kind.colors, startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 20))
+    }
+}
+
+/// Loans and EMIs, with the selected period shown first.
+struct LoanCard: View {
+    @EnvironmentObject var store: SubscriptionStore
+    let period: Period
+    private var count: Int { store.scoped(nil, category: .loan).count }
+    private var main: Double {
+        period == .monthly ? store.monthly(nil, category: .loan) : store.yearly(nil, category: .loan)
+    }
+    private var other: String {
+        period == .monthly ? "\(money(store.yearly(nil, category: .loan))) per year"
+                           : "\(money(store.monthly(nil, category: .loan))) per month"
+    }
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: SubCategory.loan.icon)
+                .font(.title2)
+                .frame(width: 44, height: 44)
+                .background(.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Loans").fontWeight(.semibold)
+                Text(count == 0 ? "No loans added yet" : (count == 1 ? "1 loan" : "\(count) loans"))
+                    .font(.caption).opacity(0.85)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(money(main))
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .minimumScaleFactor(0.6).lineLimit(1)
+                Text(period == .monthly ? "per month" : "per year").font(.caption).opacity(0.85)
+                Text(other).font(.caption).opacity(0.85)
+            }
+            Image(systemName: "chevron.right").font(.caption)
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [.teal, .green], startPoint: .topLeading, endPoint: .bottomTrailing),
                     in: RoundedRectangle(cornerRadius: 20))
     }
 }
@@ -281,17 +327,21 @@ struct BreakdownView: View {
     @EnvironmentObject var store: SubscriptionStore
     @State private var period: Period
     let kind: ExpenseKind?
+    let category: SubCategory?
 
-    init(initial: Period, kind: ExpenseKind?) {
+    init(initial: Period, kind: ExpenseKind?, category: SubCategory? = nil) {
         _period = State(initialValue: initial)
         self.kind = kind
+        self.category = category
     }
 
     private var isMonthly: Bool { period == .monthly }
-    private var total: Double { isMonthly ? store.monthly(kind) : store.yearly(kind) }
+    private var total: Double { isMonthly ? store.monthly(kind, category: category) : store.yearly(kind, category: category) }
     private var scale: Double { isMonthly ? 1 : 12 }
     private func amount(_ s: Subscription) -> Double { isMonthly ? s.monthlyCost : s.yearlyCost }
-    private var headerColors: [Color] { (kind?.colors ?? [.indigo, .purple]).map { $0.opacity(0.28) } }
+    private var headerColors: [Color] {
+        (category != nil ? [Color.teal, Color.green] : (kind?.colors ?? [.indigo, .purple])).map { $0.opacity(0.28) }
+    }
 
     var body: some View {
         ScrollView {
@@ -304,7 +354,7 @@ struct BreakdownView: View {
                 VStack(spacing: 4) {
                     Text(money(total)).font(.system(size: 44, weight: .bold, design: .rounded))
                     Text(isMonthly ? "you pay every month" : "you pay every year").foregroundStyle(.secondary)
-                    Text(isMonthly ? "\(money(store.yearly(kind))) per year" : "\(money(store.monthly(kind))) per month")
+                    Text(isMonthly ? "\(money(store.yearly(kind, category: category))) per year" : "\(money(store.monthly(kind, category: category))) per month")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
@@ -312,7 +362,7 @@ struct BreakdownView: View {
                 .background(LinearGradient(colors: headerColors, startPoint: .topLeading, endPoint: .bottomTrailing),
                             in: RoundedRectangle(cornerRadius: 20))
 
-                if kind == nil {
+                if kind == nil && category == nil {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Essential and lifestyle").font(.headline)
                         ForEach(ExpenseKind.allCases) { k in
@@ -325,7 +375,7 @@ struct BreakdownView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("By category").font(.headline)
-                    ForEach(store.byCategory(kind)) { c in
+                    ForEach(store.byCategory(kind, category: category)) { c in
                         BarRow(color: c.category.color, title: c.category.name, value: c.monthly * scale, total: total)
                     }
                 }
@@ -333,7 +383,7 @@ struct BreakdownView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("By card").font(.headline)
-                    ForEach(store.byCard(kind)) { c in
+                    ForEach(store.byCard(kind, category: category)) { c in
                         BarRow(color: .indigo, title: c.name, value: c.total * scale, total: total)
                     }
                 }
@@ -341,7 +391,7 @@ struct BreakdownView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text(isMonthly ? "Each expense per month" : "Each expense per year").font(.headline)
-                    ForEach(store.scoped(kind).sorted { amount($0) > amount($1) }) { s in
+                    ForEach(store.scoped(kind, category: category).sorted { amount($0) > amount($1) }) { s in
                         HStack(spacing: 12) {
                             IconBadge(category: s.category)
                             VStack(alignment: .leading, spacing: 2) {
@@ -359,7 +409,7 @@ struct BreakdownView: View {
             .padding()
         }
         .background(Backdrop())
-        .navigationTitle(kind == nil ? "All expenses" : "\(kind!.name) expenses")
+        .navigationTitle(category != nil ? "Loans" : (kind == nil ? "All expenses" : "\(kind!.name) expenses"))
     }
 }
 
