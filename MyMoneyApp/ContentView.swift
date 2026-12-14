@@ -218,6 +218,9 @@ struct LoanCard: View {
                 Text("Loans").fontWeight(.semibold)
                 Text(count == 0 ? "No loans added yet" : (count == 1 ? "1 loan" : "\(count) loans"))
                     .font(.caption).opacity(0.85)
+                if let owed = store.loanOwed {
+                    Text("Still owed \(money(owed))").font(.caption).fontWeight(.semibold)
+                }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
@@ -373,13 +376,23 @@ struct BreakdownView: View {
                     .cardStyle()
                 }
 
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("By category").font(.headline)
-                    ForEach(store.byCategory(kind, category: category)) { c in
-                        BarRow(color: c.category.color, title: c.category.name, value: c.monthly * scale, total: total)
+                if category == .loan {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Text("Your loans").font(.headline)
+                        ForEach(store.scoped(nil, category: .loan)) { LoanRow(loan: $0) }
                     }
+                    .cardStyle()
                 }
-                .cardStyle()
+
+                if category == nil {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("By category").font(.headline)
+                        ForEach(store.byCategory(kind, category: category)) { c in
+                            BarRow(color: c.category.color, title: c.category.name, value: c.monthly * scale, total: total)
+                        }
+                    }
+                    .cardStyle()
+                }
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("By card").font(.headline)
@@ -410,6 +423,63 @@ struct BreakdownView: View {
         }
         .background(Backdrop())
         .navigationTitle(category != nil ? "Loans" : (kind == nil ? "All expenses" : "\(kind!.name) expenses"))
+    }
+}
+
+struct LoanRow: View {
+    let loan: Subscription
+
+    private func line(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+        }
+        .font(.subheadline)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                IconBadge(category: loan.category)
+                Text(loan.name).fontWeight(.semibold)
+                Spacer()
+                if let owed = loan.loanOutstanding {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text(money(owed)).font(.title3.bold())
+                        Text("still owed").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let progress = loan.loanProgress {
+                ProgressView(value: progress)
+                Text("\(Int(progress * 100))% paid off").font(.caption).foregroundStyle(.secondary)
+            }
+            if loan.loanOutstanding == nil {
+                Text("Edit this loan to add what you still owe and the interest rate.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            line("EMI", "\(money(loan.price)) per month")
+            if let rate = loan.interestRate {
+                line("Interest rate", "\(rate.formatted(.number.precision(.fractionLength(0...2))))% per year")
+            }
+            line("Next EMI", loan.upcoming.formatted(.dateTime.month(.abbreviated).day().year()))
+            if loan.loanOutstanding != nil {
+                if let n = loan.loanMonthsLeft {
+                    if n == 0 {
+                        Text("This loan is fully paid off.").font(.subheadline).foregroundStyle(.green)
+                    } else {
+                        line("EMIs left", "\(n)")
+                        if let d = loan.loanPayoffDate {
+                            line("Paid off by", d.formatted(.dateTime.month(.wide).year()))
+                        }
+                    }
+                } else {
+                    Text("Your EMI is lower than the monthly interest, so this balance will not go down. Check the amounts.")
+                        .font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
     }
 }
 

@@ -102,13 +102,21 @@ struct Subscription: Identifiable, Codable {
     var category: SubCategory = .other
     var nextPayment: Date = Date()
     var payURL: String = ""
+    // Loan details (only used when the category is Loan / EMI)
+    var loanBalance: Double? = nil      // what is still owed, as of balanceDate
+    var interestRate: Double? = nil     // percent per year
+    var balanceDate: Date = Date()
+    var loanOriginal: Double? = nil     // optional, for the progress bar
 
     init(id: UUID = UUID(), name: String, price: Double, cycle: BillingCycle = .monthly,
          card: String = "", category: SubCategory = .other, nextPayment: Date = Date(),
-         payURL: String = "") {
+         payURL: String = "", loanBalance: Double? = nil, interestRate: Double? = nil,
+         balanceDate: Date = Date(), loanOriginal: Double? = nil) {
         self.id = id; self.name = name; self.price = price; self.cycle = cycle
         self.card = card; self.category = category; self.nextPayment = nextPayment
         self.payURL = payURL
+        self.loanBalance = loanBalance; self.interestRate = interestRate
+        self.balanceDate = balanceDate; self.loanOriginal = loanOriginal
     }
 
     // Older saved data may lack some fields, so fall back to defaults instead of failing.
@@ -122,6 +130,10 @@ struct Subscription: Identifiable, Codable {
         category = try c.decodeIfPresent(SubCategory.self, forKey: .category) ?? .other
         nextPayment = try c.decodeIfPresent(Date.self, forKey: .nextPayment) ?? Date()
         payURL = try c.decodeIfPresent(String.self, forKey: .payURL) ?? ""
+        loanBalance = try c.decodeIfPresent(Double.self, forKey: .loanBalance)
+        interestRate = try c.decodeIfPresent(Double.self, forKey: .interestRate)
+        balanceDate = try c.decodeIfPresent(Date.self, forKey: .balanceDate) ?? Date()
+        loanOriginal = try c.decodeIfPresent(Double.self, forKey: .loanOriginal)
     }
 
     /// Turns what the user typed into a web link. Adds https:// if it is missing. Returns nil if it isn't a web address.
@@ -136,6 +148,61 @@ struct Subscription: Identifiable, Codable {
     }
 
     var payLink: URL? { Subscription.makeLink(payURL) }
+
+    // MARK: Loan maths (reducing balance: each month add interest, then subtract the EMI)
+
+    /// EMI dates that fall after `start` and on or before `end`, counted monthly from the next payment date.
+    private func emiDates(after start: Date, upTo end: Date) -> [Date] {
+        let cal = Calendar.current
+        let s = cal.startOfDay(for: start), e = cal.startOfDay(for: end)
+        var n = 0
+        while n > -1200, let d = cal.date(byAdding: .month, value: n, to: nextPayment), cal.startOfDay(for: d) > s {
+            n -= 1
+        }
+        var result: [Date] = []
+        var k = n
+        while k < 1200, let d = cal.date(byAdding: .month, value: k, to: nextPayment) {
+            let day = cal.startOfDay(for: d)
+            if day > e { break }
+            if day > s { result.append(day) }
+            k += 1
+        }
+        return result
+    }
+
+    /// What is still owed today, after every EMI that has fallen due since the balance date. Nil if no balance was entered.
+    var loanOutstanding: Double? {
+        guard category == .loan, let start = loanBalance else { return nil }
+        var bal = start
+        let r = (interestRate ?? 0) / 100 / 12
+        for _ in emiDates(after: balanceDate, upTo: Date()) {
+            bal = max(0, bal + bal * r - price)
+            if bal <= 0.005 { return 0 }
+        }
+        return bal
+    }
+
+    /// Number of EMIs still to pay. Nil if the EMI is too small to ever clear the interest.
+    var loanMonthsLeft: Int? {
+        guard let bal = loanOutstanding, price > 0 else { return nil }
+        if bal <= 0.005 { return 0 }
+        let r = (interestRate ?? 0) / 100 / 12
+        if r == 0 { return Int(ceil(bal / price)) }
+        let x = 1 - bal * r / price
+        if x <= 0 { return nil }
+        return Int(ceil(-log(x) / log(1 + r)))
+    }
+
+    var loanPayoffDate: Date? {
+        guard let n = loanMonthsLeft, n > 0 else { return nil }
+        return Calendar.current.date(byAdding: .month, value: n - 1, to: upcoming)
+    }
+
+    /// 0 to 1, only when the original amount was entered.
+    var loanProgress: Double? {
+        guard let original = loanOriginal, original > 0, let owed = loanOutstanding else { return nil }
+        return min(1, max(0, 1 - owed / original))
+    }
 
     var kind: ExpenseKind { category.kind }
     var monthlyCost: Double { cycle == .yearly ? price / 12 : price }
@@ -231,6 +298,14 @@ final class SubscriptionStore: ObservableObject {
     func canonicalCard(_ text: String) -> String {
         let t = text.trimmingCharacters(in: .whitespaces)
         return savedCards.first { $0.caseInsensitiveCompare(t) == .orderedSame } ?? t
+    }
+
+    var loans: [Subscription] { items.filter { $0.category == .loan } }
+
+    /// Total still owed across loans that have a balance. Nil if none do.
+    var loanOwed: Double? {
+        let balances = loans.compactMap { $0.loanOutstanding }
+        return balances.isEmpty ? nil : balances.reduce(0, +)
     }
 
     var byRenewal: [Subscription] { items.sorted { $0.upcoming < $1.upcoming } }

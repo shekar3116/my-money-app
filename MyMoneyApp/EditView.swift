@@ -14,6 +14,10 @@ struct EditView: View {
     @State private var category: SubCategory = .entertainment
     @State private var nextPayment = Date()
     @State private var payURL = ""
+    @State private var loanBalanceText = ""
+    @State private var rateText = ""
+    @State private var originalText = ""
+    @State private var balanceDate = Date()
     @State private var confirmDelete = false
 
     private var price: Double? {
@@ -28,20 +32,32 @@ struct EditView: View {
         }
     }
 
+    private func num(_ text: String) -> Double? {
+        Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
+    }
+    private var loanFieldsBad: Bool {
+        guard category == .loan else { return false }
+        return [loanBalanceText, rateText, originalText].contains {
+            !$0.trimmingCharacters(in: .whitespaces).isEmpty && num($0) == nil
+        }
+    }
+
     private var linkIsBad: Bool {
         !payURL.trimmingCharacters(in: .whitespaces).isEmpty && Subscription.makeLink(payURL) == nil
     }
     private var isValid: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && price != nil && !linkIsBad
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && price != nil && !linkIsBad && !loanFieldsBad
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 TextField("Name", text: $name)
-                TextField("Price", text: $priceText).decimalKeyboard()
-                Picker("Billed", selection: $cycle) {
-                    ForEach(BillingCycle.allCases) { Text($0.label).tag($0) }
+                TextField(category == .loan ? "EMI per month" : "Price", text: $priceText).decimalKeyboard()
+                if category != .loan {
+                    Picker("Billed", selection: $cycle) {
+                        ForEach(BillingCycle.allCases) { Text($0.label).tag($0) }
+                    }
                 }
                 Section {
                     Picker("Type", selection: $kind) {
@@ -56,7 +72,19 @@ struct EditView: View {
                 } footer: {
                     Text(kind.blurb)
                 }
-                DatePicker("Next payment", selection: $nextPayment, displayedComponents: .date)
+                if category == .loan {
+                    Section {
+                        TextField("Amount you still owe", text: $loanBalanceText).decimalKeyboard()
+                        DatePicker("Balance as of", selection: $balanceDate, displayedComponents: .date)
+                        TextField("Interest rate (% per year)", text: $rateText).decimalKeyboard()
+                        TextField("Original loan amount (optional)", text: $originalText).decimalKeyboard()
+                    } header: {
+                        Text("Loan details")
+                    } footer: {
+                        Text("Enter what you still owe on the date shown. After each EMI date, the app adds a month of interest and subtracts your EMI, so the balance stays up to date.")
+                    }
+                }
+                DatePicker(category == .loan ? "Next EMI date" : "Next payment", selection: $nextPayment, displayedComponents: .date)
                 Section {
                     TextField("Payment link (optional)", text: $payURL)
                         .textContentType(.URL)
@@ -126,6 +154,10 @@ struct EditView: View {
                 kind = s.category.kind
                 nextPayment = s.nextPayment
                 payURL = s.payURL
+                loanBalanceText = s.loanBalance.map { String($0) } ?? ""
+                rateText = s.interestRate.map { String($0) } ?? ""
+                originalText = s.loanOriginal.map { String($0) } ?? ""
+                balanceDate = s.balanceDate
             }
         }
         .sheetSize()
@@ -136,18 +168,28 @@ struct EditView: View {
         let cleanName = name.trimmingCharacters(in: .whitespaces)
         let cleanCard = store.canonicalCard(card)
         let cleanURL = payURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isLoan = category == .loan
+        let finalCycle = isLoan ? BillingCycle.monthly : cycle
+        let balance = isLoan ? num(loanBalanceText) : nil
+        let rate = isLoan ? num(rateText) : nil
+        let original = isLoan ? num(originalText) : nil
         if let s = subscription, let i = store.items.firstIndex(where: { $0.id == s.id }) {
             store.items[i].name = cleanName
             store.items[i].price = price
-            store.items[i].cycle = cycle
+            store.items[i].cycle = finalCycle
             store.items[i].card = cleanCard
             store.items[i].category = category
             store.items[i].nextPayment = nextPayment
             store.items[i].payURL = cleanURL
+            store.items[i].loanBalance = balance
+            store.items[i].interestRate = rate
+            store.items[i].balanceDate = balanceDate
+            store.items[i].loanOriginal = original
         } else {
-            store.items.append(Subscription(name: cleanName, price: price, cycle: cycle,
+            store.items.append(Subscription(name: cleanName, price: price, cycle: finalCycle,
                                             card: cleanCard, category: category, nextPayment: nextPayment,
-                                            payURL: cleanURL))
+                                            payURL: cleanURL, loanBalance: balance, interestRate: rate,
+                                            balanceDate: balanceDate, loanOriginal: original))
         }
         dismiss()
     }
