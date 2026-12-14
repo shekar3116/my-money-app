@@ -107,16 +107,18 @@ struct Subscription: Identifiable, Codable {
     var interestRate: Double? = nil     // percent per year
     var balanceDate: Date = Date()
     var loanOriginal: Double? = nil     // optional, for the progress bar
+    var escrow: Double? = nil           // taxes and insurance held inside the monthly payment
 
     init(id: UUID = UUID(), name: String, price: Double, cycle: BillingCycle = .monthly,
          card: String = "", category: SubCategory = .other, nextPayment: Date = Date(),
          payURL: String = "", loanBalance: Double? = nil, interestRate: Double? = nil,
-         balanceDate: Date = Date(), loanOriginal: Double? = nil) {
+         balanceDate: Date = Date(), loanOriginal: Double? = nil, escrow: Double? = nil) {
         self.id = id; self.name = name; self.price = price; self.cycle = cycle
         self.card = card; self.category = category; self.nextPayment = nextPayment
         self.payURL = payURL
         self.loanBalance = loanBalance; self.interestRate = interestRate
         self.balanceDate = balanceDate; self.loanOriginal = loanOriginal
+        self.escrow = escrow
     }
 
     // Older saved data may lack some fields, so fall back to defaults instead of failing.
@@ -134,6 +136,7 @@ struct Subscription: Identifiable, Codable {
         interestRate = try c.decodeIfPresent(Double.self, forKey: .interestRate)
         balanceDate = try c.decodeIfPresent(Date.self, forKey: .balanceDate) ?? Date()
         loanOriginal = try c.decodeIfPresent(Double.self, forKey: .loanOriginal)
+        escrow = try c.decodeIfPresent(Double.self, forKey: .escrow)
     }
 
     /// Turns what the user typed into a web link. Adds https:// if it is missing. Returns nil if it isn't a web address.
@@ -150,6 +153,16 @@ struct Subscription: Identifiable, Codable {
     var payLink: URL? { Subscription.makeLink(payURL) }
 
     // MARK: Loan maths (reducing balance: each month add interest, then subtract the EMI)
+
+    /// The part of the monthly payment that goes to the loan itself (principal + interest), without escrow.
+    var loanPayment: Double { max(0, price - (escrow ?? 0)) }
+
+    /// How the next payment will be split, based on what is owed now.
+    var loanNextSplit: (interest: Double, principal: Double)? {
+        guard let bal = loanOutstanding, bal > 0.005 else { return nil }
+        let interest = bal * (interestRate ?? 0) / 100 / 12
+        return (interest, min(bal, max(0, loanPayment - interest)))
+    }
 
     /// EMI dates that fall after `start` and on or before `end`, counted monthly from the next payment date.
     private func emiDates(after start: Date, upTo end: Date) -> [Date] {
@@ -176,7 +189,7 @@ struct Subscription: Identifiable, Codable {
         var bal = start
         let r = (interestRate ?? 0) / 100 / 12
         for _ in emiDates(after: balanceDate, upTo: Date()) {
-            bal = max(0, bal + bal * r - price)
+            bal = max(0, bal + bal * r - loanPayment)
             if bal <= 0.005 { return 0 }
         }
         return bal
@@ -184,11 +197,11 @@ struct Subscription: Identifiable, Codable {
 
     /// Number of EMIs still to pay. Nil if the EMI is too small to ever clear the interest.
     var loanMonthsLeft: Int? {
-        guard let bal = loanOutstanding, price > 0 else { return nil }
+        guard let bal = loanOutstanding, loanPayment > 0 else { return nil }
         if bal <= 0.005 { return 0 }
         let r = (interestRate ?? 0) / 100 / 12
-        if r == 0 { return Int(ceil(bal / price)) }
-        let x = 1 - bal * r / price
+        if r == 0 { return Int(ceil(bal / loanPayment)) }
+        let x = 1 - bal * r / loanPayment
         if x <= 0 { return nil }
         return Int(ceil(-log(x) / log(1 + r)))
     }

@@ -459,11 +459,19 @@ struct LoanRow: View {
                 Text("Edit this loan to add what you still owe and the interest rate.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            line("EMI", "\(money(loan.price)) per month")
+            line("Monthly payment", "\(money(loan.price))")
+            if let escrow = loan.escrow, escrow > 0 {
+                line("Escrow (tax and insurance)", money(escrow))
+                line("Principal + interest", money(loan.loanPayment))
+            }
             if let rate = loan.interestRate {
                 line("Interest rate", "\(rate.formatted(.number.precision(.fractionLength(0...2))))% per year")
             }
-            line("Next EMI", loan.upcoming.formatted(.dateTime.month(.abbreviated).day().year()))
+            line("Next payment", loan.upcoming.formatted(.dateTime.month(.abbreviated).day().year()))
+            if let split = loan.loanNextSplit {
+                line("Next payment: principal", money(split.principal))
+                line("Next payment: interest", money(split.interest))
+            }
             if loan.loanOutstanding != nil {
                 if let n = loan.loanMonthsLeft {
                     if n == 0 {

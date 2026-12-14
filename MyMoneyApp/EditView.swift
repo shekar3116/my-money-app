@@ -17,6 +17,7 @@ struct EditView: View {
     @State private var loanBalanceText = ""
     @State private var rateText = ""
     @State private var originalText = ""
+    @State private var escrowText = ""
     @State private var balanceDate = Date()
     @State private var confirmDelete = false
 
@@ -37,9 +38,16 @@ struct EditView: View {
     }
     private var loanFieldsBad: Bool {
         guard category == .loan else { return false }
-        return [loanBalanceText, rateText, originalText].contains {
+        let notNumbers = [loanBalanceText, rateText, originalText, escrowText].contains {
             !$0.trimmingCharacters(in: .whitespaces).isEmpty && num($0) == nil
         }
+        let balanceWithoutRate = !loanBalanceText.trimmingCharacters(in: .whitespaces).isEmpty
+            && rateText.trimmingCharacters(in: .whitespaces).isEmpty
+        return notNumbers || balanceWithoutRate || escrowTooBig
+    }
+    private var escrowTooBig: Bool {
+        guard category == .loan, let e = num(escrowText), let p = price else { return false }
+        return e >= p
     }
 
     private var linkIsBad: Bool {
@@ -53,7 +61,7 @@ struct EditView: View {
         NavigationStack {
             Form {
                 TextField("Name", text: $name)
-                TextField(category == .loan ? "EMI per month" : "Price", text: $priceText).decimalKeyboard()
+                TextField(category == .loan ? "Total monthly payment" : "Price", text: $priceText).decimalKeyboard()
                 if category != .loan {
                     Picker("Billed", selection: $cycle) {
                         ForEach(BillingCycle.allCases) { Text($0.label).tag($0) }
@@ -77,11 +85,16 @@ struct EditView: View {
                         TextField("Amount you still owe", text: $loanBalanceText).decimalKeyboard()
                         DatePicker("Balance as of", selection: $balanceDate, displayedComponents: .date)
                         TextField("Interest rate (% per year)", text: $rateText).decimalKeyboard()
+                        TextField("Escrow inside the payment (optional)", text: $escrowText).decimalKeyboard()
                         TextField("Original loan amount (optional)", text: $originalText).decimalKeyboard()
                     } header: {
                         Text("Loan details")
                     } footer: {
-                        Text("Enter what you still owe on the date shown. After each EMI date, the app adds a month of interest and subtracts your EMI, so the balance stays up to date.")
+                        if escrowTooBig {
+                            Text("Escrow has to be less than the total monthly payment.").foregroundStyle(.red)
+                        } else {
+                            Text("Enter the unpaid principal from your statement and its date. The interest rate is needed with it. Escrow (taxes and insurance) is part of your payment but does not reduce the loan, so the app takes it out before working out principal and interest. After each payment date it updates what you owe.")
+                        }
                     }
                 }
                 DatePicker(category == .loan ? "Next EMI date" : "Next payment", selection: $nextPayment, displayedComponents: .date)
@@ -157,6 +170,7 @@ struct EditView: View {
                 loanBalanceText = s.loanBalance.map { String($0) } ?? ""
                 rateText = s.interestRate.map { String($0) } ?? ""
                 originalText = s.loanOriginal.map { String($0) } ?? ""
+                escrowText = s.escrow.map { String($0) } ?? ""
                 balanceDate = s.balanceDate
             }
         }
@@ -173,6 +187,7 @@ struct EditView: View {
         let balance = isLoan ? num(loanBalanceText) : nil
         let rate = isLoan ? num(rateText) : nil
         let original = isLoan ? num(originalText) : nil
+        let escrowValue = isLoan ? num(escrowText) : nil
         if let s = subscription, let i = store.items.firstIndex(where: { $0.id == s.id }) {
             store.items[i].name = cleanName
             store.items[i].price = price
@@ -185,11 +200,12 @@ struct EditView: View {
             store.items[i].interestRate = rate
             store.items[i].balanceDate = balanceDate
             store.items[i].loanOriginal = original
+            store.items[i].escrow = escrowValue
         } else {
             store.items.append(Subscription(name: cleanName, price: price, cycle: finalCycle,
                                             card: cleanCard, category: category, nextPayment: nextPayment,
                                             payURL: cleanURL, loanBalance: balance, interestRate: rate,
-                                            balanceDate: balanceDate, loanOriginal: original))
+                                            balanceDate: balanceDate, loanOriginal: original, escrow: escrowValue))
         }
         dismiss()
     }
