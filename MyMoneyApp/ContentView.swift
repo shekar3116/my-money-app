@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     var body: some View {
@@ -630,6 +631,10 @@ struct ExpensesView: View {
 struct SettingsView: View {
     @AppStorage("reminderOn") private var reminderOn = false
     @AppStorage("lockOn") private var lockOn = true
+    @EnvironmentObject var store: SubscriptionStore
+    @State private var importing = false
+    @State private var backupURL: URL?
+    @State private var message: String?
 
     var body: some View {
         NavigationStack {
@@ -642,6 +647,16 @@ struct SettingsView: View {
                     Text("Reminds you at 9:00 AM on the 1st, 10th, 15th, 22nd and the last day of every month.")
                 }
                 Section {
+                    if let url = backupURL {
+                        ShareLink(item: url) { Label("Export backup", systemImage: "square.and.arrow.up") }
+                    }
+                    Button { importing = true } label: { Label("Import backup", systemImage: "square.and.arrow.down") }
+                } header: {
+                    Text("Backup and move data")
+                } footer: {
+                    Text("Export on one device, send the file with AirDrop, then import it on the other. Importing replaces what is on this device. Delete the file after you are done.")
+                }
+                Section {
                     Toggle("Lock with Face ID or passcode", isOn: $lockOn)
                 } header: {
                     Text("Security")
@@ -652,6 +667,22 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Backdrop())
             .navigationTitle("Settings")
+            .onAppear { backupURL = store.backupFile() }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                if case .success(let url) = result {
+                    if let n = store.restore(from: url) {
+                        message = "Imported \(n) expenses."
+                        backupURL = store.backupFile()
+                    } else {
+                        message = "That file is not a valid backup."
+                    }
+                }
+            }
+            .alert("Backup", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+                Button("OK") {}
+            } message: {
+                Text(message ?? "")
+            }
             .onChange(of: reminderOn) { on in
                 on ? Reminder.enable() : Reminder.disable()
             }

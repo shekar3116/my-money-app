@@ -377,6 +377,28 @@ final class SubscriptionStore: ObservableObject {
         return rows.sorted { $0.date != $1.date ? $0.date < $1.date : $0.item.name < $1.item.name }
     }
 
+    private struct Backup: Codable { var items: [Subscription]; var paid: [String]; var done: [String] }
+
+    /// Writes everything to one file you can send to another device. Nil if it could not be written.
+    func backupFile() -> URL? {
+        let b = Backup(items: items, paid: Array(paidKeys), done: Array(doneMonths))
+        guard let data = try? JSONEncoder().encode(b) else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("MyMoney-backup.json")
+        do { try data.write(to: url, options: .atomic); return url } catch { return nil }
+    }
+
+    /// Replaces everything on this device with a backup. Returns how many expenses were loaded, or nil if the file is not a backup.
+    func restore(from url: URL) -> Int? {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let b = try? JSONDecoder().decode(Backup.self, from: data) else { return nil }
+        items = b.items
+        paidKeys = Set(b.paid)
+        doneMonths = Set(b.done)
+        return b.items.count
+    }
+
     private struct Marks: Codable { var paid: [String]; var done: [String] }
 
     private func loadMarks() {
