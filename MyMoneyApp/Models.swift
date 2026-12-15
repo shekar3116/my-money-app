@@ -262,7 +262,7 @@ final class SubscriptionStore: ObservableObject {
         .urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("subscriptions.json")
 
-    init() { load() }
+    init() { load(); loadMarks() }
 
     /// Pass nil for everything, a kind for essential or lifestyle only, and optionally one category (for example loans).
     func scoped(_ kind: ExpenseKind?, category: SubCategory? = nil) -> [Subscription] {
@@ -323,6 +323,79 @@ final class SubscriptionStore: ObservableObject {
 
     var byRenewal: [Subscription] { items.sorted { $0.upcoming < $1.upcoming } }
 
+    // MARK: Monthly check-in (calendar)
+
+    /// Which payments you ticked as paid ("2026-12|<expense id>") and which months you finished.
+    @Published var paidKeys: Set<String> = [] { didSet { saveMarks() } }
+    @Published var doneMonths: Set<String> = [] { didSet { saveMarks() } }
+
+    private let marksURL: URL = FileManager.default
+        .urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("checkins.json")
+
+    static func monthKey(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month], from: date)
+        return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
+    }
+
+    private func payKey(_ s: Subscription, _ month: Date) -> String {
+        "\(Self.monthKey(month))|\(s.id.uuidString)"
+    }
+
+    func isPaid(_ s: Subscription, in month: Date) -> Bool { paidKeys.contains(payKey(s, month)) }
+
+    func setPaid(_ s: Subscription, in month: Date, _ on: Bool) {
+        if on { paidKeys.insert(payKey(s, month)) } else { paidKeys.remove(payKey(s, month)) }
+    }
+
+    func isDone(_ month: Date) -> Bool { doneMonths.contains(Self.monthKey(month)) }
+
+    func setDone(_ month: Date, _ on: Bool) {
+        if on { doneMonths.insert(Self.monthKey(month)) } else { doneMonths.remove(Self.monthKey(month)) }
+    }
+
+    func status(_ s: Subscription, on date: Date, month: Date) -> PayStatus {
+        if isPaid(s, in: month) { return .paid }
+        let cal = Calendar.current
+        return cal.startOfDay(for: date) < cal.startOfDay(for: Date()) ? .overdue : .due
+    }
+
+    /// Every payment that falls in the month of `month`, in date order.
+    func dueItems(in month: Date) -> [DueRow] {
+        let cal = Calendar.current
+        let comps = cal.dateComponents([.year, .month], from: month)
+        guard let first = cal.date(from: comps), let range = cal.range(of: .day, in: .month, for: first) else { return [] }
+        var rows: [DueRow] = []
+        for s in items {
+            let start = cal.dateComponents([.day, .month], from: s.nextPayment)
+            if s.cycle == .yearly && start.month != comps.month { continue }
+            let day = min(start.day ?? 1, range.count)
+            if let date = cal.date(from: DateComponents(year: comps.year, month: comps.month, day: day)) {
+                rows.append(DueRow(item: s, date: date))
+            }
+        }
+        return rows.sorted { $0.date != $1.date ? $0.date < $1.date : $0.item.name < $1.item.name }
+    }
+
+    private struct Marks: Codable { var paid: [String]; var done: [String] }
+
+    private func loadMarks() {
+        guard let data = try? Data(contentsOf: marksURL),
+              let m = try? JSONDecoder().decode(Marks.self, from: data) else { return }
+        paidKeys = Set(m.paid)
+        doneMonths = Set(m.done)
+    }
+
+    private func saveMarks() {
+        guard let data = try? JSONEncoder().encode(Marks(paid: Array(paidKeys), done: Array(doneMonths))) else { return }
+        #if os(iOS)
+        let options: Data.WritingOptions = [.atomic, .completeFileProtection]
+        #else
+        let options: Data.WritingOptions = [.atomic]
+        #endif
+        try? data.write(to: marksURL, options: options)
+    }
+
     private func load() {
         guard let data = try? Data(contentsOf: fileURL),
               let decoded = try? JSONDecoder().decode([Subscription].self, from: data) else { return }
@@ -338,6 +411,14 @@ final class SubscriptionStore: ObservableObject {
         #endif
         try? data.write(to: fileURL, options: options)
     }
+}
+
+enum PayStatus { case paid, due, overdue }
+
+struct DueRow: Identifiable {
+    let item: Subscription
+    let date: Date
+    var id: UUID { item.id }
 }
 
 func money(_ value: Double) -> String {

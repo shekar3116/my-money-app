@@ -7,11 +7,16 @@ struct ContentView: View {
                 .tabItem { Label("Overview", systemImage: "chart.pie.fill") }
             ExpensesView()
                 .tabItem { Label("Expenses", systemImage: "list.bullet.rectangle.fill") }
+            CalendarView()
+                .tabItem { Label("Calendar", systemImage: "calendar") }
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape.fill") }
         }
         .tint(Theme.gold)
         .preferredColorScheme(.dark)
+        .onAppear {
+            if UserDefaults.standard.bool(forKey: "reminderOn") { Reminder.schedule() }
+        }
     }
 }
 
@@ -630,11 +635,11 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("Remind me on the 1st", isOn: $reminderOn)
+                    Toggle("Check-in reminders", isOn: $reminderOn)
                 } header: {
                     Text("Reminders")
                 } footer: {
-                    Text("Sends a notification on the 1st of every month at 9:00 AM.")
+                    Text("Reminds you at 9:00 AM on the 1st, 10th, 15th, 22nd and the last day of every month.")
                 }
                 Section {
                     Toggle("Lock with Face ID or passcode", isOn: $lockOn)
@@ -651,5 +656,259 @@ struct SettingsView: View {
                 on ? Reminder.enable() : Reminder.disable()
             }
         }
+    }
+}
+
+// MARK: - Calendar and monthly check-in
+
+extension PayStatus {
+    var color: Color {
+        switch self {
+        case .paid: return Color(hex: 0x5FD3A0)
+        case .due: return Theme.gold
+        case .overdue: return Color(hex: 0xF08A7A)
+        }
+    }
+}
+
+struct CalendarView: View {
+    @EnvironmentObject var store: SubscriptionStore
+    @State private var month: Date = {
+        let cal = Calendar.current
+        return cal.date(from: cal.dateComponents([.year, .month], from: Date())) ?? Date()
+    }()
+
+    private func shift(_ n: Int) {
+        month = Calendar.current.date(byAdding: .month, value: n, to: month) ?? month
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    MonthGrid(month: month, shift: shift)
+                    DueCard(month: month)
+                    LoanConfirmCard()
+                    FinishCard(month: month)
+                }
+                .padding()
+            }
+            .background(Backdrop())
+            .navigationTitle("Calendar")
+        }
+    }
+}
+
+struct MonthGrid: View {
+    @EnvironmentObject var store: SubscriptionStore
+    let month: Date
+    let shift: (Int) -> Void
+    private var cal: Calendar { Calendar.current }
+
+    private var days: [Date?] {
+        guard let range = cal.range(of: .day, in: .month, for: month) else { return [] }
+        let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
+        var out: [Date?] = Array(repeating: nil, count: lead)
+        for d in range { out.append(cal.date(byAdding: .day, value: d - 1, to: month)) }
+        return out
+    }
+
+    private func weekday(_ i: Int) -> String {
+        let s = cal.shortWeekdaySymbols
+        return s[(i + cal.firstWeekday - 1) % 7].uppercased()
+    }
+
+    @ViewBuilder private func cell(_ date: Date?, _ all: [DueRow]) -> some View {
+        if let date = date {
+            let items = all.filter { cal.isDate($0.date, inSameDayAs: date) }
+            let today = cal.isDateInToday(date)
+            VStack(spacing: 4) {
+                Text("\(cal.component(.day, from: date))")
+                    .font(.system(size: 15, weight: today ? .bold : .medium))
+                    .foregroundStyle(today ? Color.black.opacity(0.85) : Theme.cream)
+                HStack(spacing: 3) {
+                    ForEach(0..<min(items.count, 3), id: \.self) { k in
+                        Circle()
+                            .fill(store.status(items[k].item, on: items[k].date, month: month).color)
+                            .frame(width: 6, height: 6)
+                    }
+                }
+                .frame(height: 6)
+            }
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(today ? AnyShapeStyle(Theme.goldGradient) : AnyShapeStyle(Color.white.opacity(0.05)),
+                        in: RoundedRectangle(cornerRadius: 12))
+        } else {
+            Color.clear.frame(height: 46)
+        }
+    }
+
+    var body: some View {
+        let all = store.dueItems(in: month)
+        VStack(spacing: 14) {
+            HStack {
+                Button { shift(-1) } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel("Previous month")
+                Spacer()
+                Text(month.formatted(.dateTime.month(.wide).year()))
+                    .font(.system(size: 26, weight: .semibold, design: .serif))
+                    .foregroundStyle(Theme.cream)
+                Spacer()
+                Button { shift(1) } label: { Image(systemName: "chevron.right") }
+                    .accessibilityLabel("Next month")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.gold)
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
+                ForEach(0..<7, id: \.self) { i in
+                    Text(weekday(i)).font(.caption2).foregroundStyle(Theme.cream.opacity(0.55))
+                }
+                ForEach(days.indices, id: \.self) { i in
+                    cell(days[i], all)
+                }
+            }
+
+            HStack(spacing: 18) {
+                legend(PayStatus.paid.color, "Paid")
+                legend(PayStatus.due.color, "Due soon")
+                legend(PayStatus.overdue.color, "Overdue")
+                Spacer()
+            }
+            .font(.caption)
+            .foregroundStyle(Theme.cream.opacity(0.7))
+        }
+        .cardStyle()
+    }
+
+    private func legend(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 6) { Circle().fill(color).frame(width: 8, height: 8); Text(text) }
+    }
+}
+
+/// Step 1: tick what you paid this month.
+struct DueCard: View {
+    @EnvironmentObject var store: SubscriptionStore
+    let month: Date
+
+    var body: some View {
+        let rows = store.dueItems(in: month)
+        let paidCount = rows.filter { store.isPaid($0.item, in: month) }.count
+        VStack(alignment: .leading, spacing: 12) {
+            Text("1. Mark what you paid")
+                .font(.system(.title3, design: .serif)).foregroundStyle(Theme.gold)
+            if rows.isEmpty {
+                Text("Nothing is due this month.").foregroundStyle(Theme.cream.opacity(0.7))
+            } else {
+                Text("\(paidCount) of \(rows.count) paid").font(.caption).foregroundStyle(Theme.cream.opacity(0.65))
+            }
+            ForEach(rows) { row in
+                let paid = store.isPaid(row.item, in: month)
+                HStack(spacing: 12) {
+                    Button { store.setPaid(row.item, in: month, !paid) } label: {
+                        Image(systemName: paid ? "checkmark.square.fill" : "square")
+                            .font(.title3)
+                            .foregroundStyle(paid ? Theme.gold : Theme.cream.opacity(0.6))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(paid ? "Mark as not paid" : "Mark as paid")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.item.name).foregroundStyle(Theme.cream)
+                        Text(row.date.formatted(.dateTime.month(.abbreviated).day()))
+                            .font(.caption).foregroundStyle(store.status(row.item, on: row.date, month: month).color)
+                    }
+                    Spacer()
+                    Text(money(row.item.price)).fontWeight(.semibold).foregroundStyle(Theme.cream)
+                    if let url = row.item.payLink {
+                        Link("Pay", destination: url).buttonStyle(.bordered).controlSize(.small)
+                    }
+                }
+            }
+        }
+        .cardStyle()
+    }
+}
+
+/// Step 2: confirm each loan balance against your statement.
+struct LoanConfirmCard: View {
+    @EnvironmentObject var store: SubscriptionStore
+
+    var body: some View {
+        let loans = store.loans.filter { $0.loanOutstanding != nil }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("2. Confirm loan balances")
+                .font(.system(.title3, design: .serif)).foregroundStyle(Theme.gold)
+            if loans.isEmpty {
+                Text("Add a loan with its balance and rate to track it here.")
+                    .foregroundStyle(Theme.cream.opacity(0.7))
+            }
+            ForEach(loans) { loan in
+                LoanConfirmRow(loan: loan)
+            }
+            if !loans.isEmpty {
+                Text("Type the number from your statement if it is different from the estimate.")
+                    .font(.caption).foregroundStyle(Theme.cream.opacity(0.6))
+            }
+        }
+        .cardStyle()
+    }
+}
+
+struct LoanConfirmRow: View {
+    @EnvironmentObject var store: SubscriptionStore
+    let loan: Subscription
+    @State private var text = ""
+    @State private var saved = false
+
+    private func confirm(_ estimate: Double) {
+        let typed = Double(text.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces))
+        guard let i = store.items.firstIndex(where: { $0.id == loan.id }) else { return }
+        store.items[i].loanBalance = typed ?? estimate
+        store.items[i].balanceDate = Date()
+        text = ""
+        saved = true
+    }
+
+    var body: some View {
+        let estimate = loan.loanOutstanding ?? 0
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(loan.name).foregroundStyle(Theme.cream)
+                Spacer()
+                Text("App estimate \(money(estimate))")
+                    .font(.caption).foregroundStyle(Theme.cream.opacity(0.65))
+            }
+            HStack {
+                TextField(String(format: "%.2f", estimate), text: $text)
+                    .decimalKeyboard()
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: text) { _ in saved = false }
+                Button(saved ? "Saved" : (text.isEmpty ? "Looks right" : "Save balance")) { confirm(estimate) }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+}
+
+/// Step 3: finish the month.
+struct FinishCard: View {
+    @EnvironmentObject var store: SubscriptionStore
+    let month: Date
+
+    var body: some View {
+        let name = month.formatted(.dateTime.month(.wide))
+        let done = store.isDone(month)
+        Button { store.setDone(month, !done) } label: {
+            Label(done ? "\(name) check-in done" : "Finish \(name) check-in",
+                  systemImage: done ? "checkmark.seal.fill" : "checkmark.circle")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .foregroundStyle(done ? Theme.gold : Color.black.opacity(0.85))
+                .background(done ? AnyShapeStyle(Theme.card) : AnyShapeStyle(Theme.goldGradient),
+                            in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 }
