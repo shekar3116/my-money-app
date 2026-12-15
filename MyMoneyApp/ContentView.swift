@@ -10,16 +10,44 @@ struct ContentView: View {
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape.fill") }
         }
+        .tint(Theme.gold)
+        .preferredColorScheme(.dark)
     }
+}
+
+// MARK: - Midnight Gold theme
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xFF) / 255,
+                  green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255)
+    }
+}
+
+enum Theme {
+    static let bgTop = Color(hex: 0x0B1226)
+    static let bgBottom = Color(hex: 0x05070F)
+    static let card = Color(hex: 0x131B33)
+    static let gold = Color(hex: 0xE3C27A)
+    static let goldDeep = Color(hex: 0xB8924A)
+    static let cream = Color(hex: 0xF4EBD6)
+    static let goldGradient = LinearGradient(colors: [Color(hex: 0xF6E3B0), Color(hex: 0xE3C27A), Color(hex: 0xB8924A)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let border = LinearGradient(colors: [gold.opacity(0.55), gold.opacity(0.10)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
 // MARK: - Shared styling
 
 struct Backdrop: View {
     var body: some View {
-        LinearGradient(colors: [Color.indigo.opacity(0.20), Color.teal.opacity(0.12), Color.pink.opacity(0.08)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-            .ignoresSafeArea()
+        ZStack {
+            LinearGradient(colors: [Theme.bgTop, Theme.bgBottom], startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [Theme.gold.opacity(0.18), .clear], center: .topTrailing,
+                           startRadius: 10, endRadius: 420)
+        }
+        .ignoresSafeArea()
     }
 }
 
@@ -27,7 +55,9 @@ extension View {
     func cardStyle() -> some View {
         self.padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background, in: RoundedRectangle(cornerRadius: 20))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Theme.border, lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
     }
 }
 
@@ -153,15 +183,17 @@ struct TotalHero: View {
                 Image(systemName: "chevron.right").font(.caption)
             }
             Text(money(main))
-                .font(.system(size: 44, weight: .bold, design: .rounded))
+                .font(.system(size: 46, weight: .semibold, design: .serif))
+                .foregroundStyle(Theme.goldGradient)
                 .minimumScaleFactor(0.6).lineLimit(1)
-            Text(other).font(.headline).opacity(0.9)
+            Text(other).font(.headline).foregroundStyle(Theme.cream.opacity(0.85))
         }
-        .foregroundStyle(.white)
-        .padding(20)
+        .foregroundStyle(Theme.gold)
+        .padding(22)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 24))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 28))
+        .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(Theme.border, lineWidth: 1.2))
+        .shadow(color: Theme.gold.opacity(0.18), radius: 24, y: 10)
     }
 }
 
@@ -183,16 +215,17 @@ struct KindCard: View {
                 Image(systemName: "chevron.right").font(.caption)
             }
             Text(money(main))
-                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .font(.system(size: 24, weight: .semibold, design: .serif))
+                .foregroundStyle(Theme.cream)
                 .minimumScaleFactor(0.6).lineLimit(1)
-            Text(period == .monthly ? "per month" : "per year").font(.caption).opacity(0.85)
-            Text(other).font(.caption).opacity(0.85)
+            Text(period == .monthly ? "per month" : "per year").font(.caption).foregroundStyle(Theme.cream.opacity(0.65))
+            Text(other).font(.caption).foregroundStyle(Theme.cream.opacity(0.65))
         }
-        .foregroundStyle(.white)
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: kind.colors, startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 20))
+        .foregroundStyle(Theme.gold)
+        .cardStyle()
+        .overlay(alignment: .topTrailing) {
+            Circle().fill(kind.color).frame(width: 8, height: 8).padding(14)
+        }
     }
 }
 
@@ -213,7 +246,7 @@ struct LoanCard: View {
             Image(systemName: SubCategory.loan.icon)
                 .font(.title2)
                 .frame(width: 44, height: 44)
-                .background(.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 12))
+                .background(Theme.gold.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 4) {
                 Text("Loans").fontWeight(.semibold)
                 Text(count == 0 ? "No loans added yet" : (count == 1 ? "1 loan" : "\(count) loans"))
@@ -225,18 +258,16 @@ struct LoanCard: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 Text(money(main))
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .font(.system(size: 24, weight: .semibold, design: .serif))
+                    .foregroundStyle(Theme.cream)
                     .minimumScaleFactor(0.6).lineLimit(1)
-                Text(period == .monthly ? "per month" : "per year").font(.caption).opacity(0.85)
-                Text(other).font(.caption).opacity(0.85)
+                Text(period == .monthly ? "per month" : "per year").font(.caption).foregroundStyle(Theme.cream.opacity(0.65))
+                Text(other).font(.caption).foregroundStyle(Theme.cream.opacity(0.65))
             }
             Image(systemName: "chevron.right").font(.caption)
         }
-        .foregroundStyle(.white)
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: [.teal, .green], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 20))
+        .foregroundStyle(Theme.gold)
+        .cardStyle()
     }
 }
 
@@ -245,7 +276,7 @@ struct CategoryCard: View {
     let period: Period
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Where your money goes").font(.headline)
+            Text("Where your money goes").font(.system(.title3, design: .serif)).foregroundStyle(Theme.gold)
             if store.items.isEmpty {
                 Text("Add an expense to see your spending chart.").foregroundStyle(.secondary)
             } else {
@@ -291,7 +322,7 @@ struct UpcomingCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Coming up").font(.headline)
+            Text("Coming up").font(.system(.title3, design: .serif)).foregroundStyle(Theme.gold)
             let next = Array(store.byRenewal.prefix(5))
             if next.isEmpty {
                 Text("Your next payments will show here.").foregroundStyle(.secondary)
